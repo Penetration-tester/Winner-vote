@@ -44,8 +44,8 @@
                     <input type="text" id="image-name" placeholder="e.g., Majestic Peak" required class="mt-1 block w-full px-3 py-2 bg-white border border-gray-300 rounded-md shadow-sm placeholder-gray-400 focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm">
                 </div>
                 <div class="md:col-span-2">
-                    <label for="image-url" class="block text-sm font-medium text-gray-700">Image URL (.png, .jpg)</label>
-                    <input type="url" id="image-url" placeholder="https://example.com/image.png" required class="mt-1 block w-full px-3 py-2 bg-white border border-gray-300 rounded-md shadow-sm placeholder-gray-400 focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm">
+                    <label for="image-file" class="block text-sm font-medium text-gray-700">Upload Image (PNG, JPG)</label>
+                    <input type="file" id="image-file" accept="image/png, image/jpeg" required class="mt-1 block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100 cursor-pointer">
                 </div>
                 <div class="md:col-span-1">
                      <button type="submit" class="w-full bg-green-600 text-white font-semibold py-2 px-4 rounded-lg hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 transition-colors disabled:opacity-50">
@@ -96,6 +96,7 @@
         import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
         import { getFirestore, collection, doc, updateDoc, increment, onSnapshot, getDocs, writeBatch, addDoc, deleteDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
         import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getStorage, ref, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-storage.js";
 
         // --- Firebase Configuration ---
         // These global variables are provided by the environment.
@@ -103,7 +104,7 @@
         const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
         const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
 
-        let db, auth, userId;
+        let db, auth, userId, storage;
 
         // --- DOM Elements ---
         const galleryContainer = document.getElementById('gallery-container');
@@ -114,7 +115,7 @@
         const modalMessage = document.getElementById('modal-message');
         const addImageForm = document.getElementById('add-image-form');
         const imageNameInput = document.getElementById('image-name');
-        const imageUrlInput = document.getElementById('image-url');
+        const imageFileInput = document.getElementById('image-file');
 
         // --- Initial Images Data ---
         const initialImages = [
@@ -132,6 +133,7 @@
                 const app = initializeApp(firebaseConfig);
                 db = getFirestore(app);
                 auth = getAuth(app);
+                storage = getStorage(app);
                 
                 onAuthStateChanged(auth, async (user) => {
                     if (user) {
@@ -249,35 +251,50 @@
         async function handleAddImage(e) {
             e.preventDefault();
             const name = imageNameInput.value.trim();
-            const url = imageUrlInput.value.trim();
+            const file = imageFileInput.files[0];
 
-            if (!name || !url) {
-                displayMessage("Please provide both an image name and a valid URL.");
+            if (!name || !file) {
+                displayMessage("Please provide an image name and select a file.");
                 return;
             }
-
-            try {
-                new URL(url);
-            } catch (_) {
-                displayMessage("Please enter a valid URL.");
+            
+            // Basic file validation
+            const validImageTypes = ['image/jpeg', 'image/png'];
+            if (!validImageTypes.includes(file.type)) {
+                displayMessage("Invalid file type. Please select a JPG or PNG image.");
+                return;
+            }
+            if (file.size > 5 * 1024 * 1024) { // 5MB limit
+                 displayMessage("File is too large. Please select an image under 5MB.");
                 return;
             }
 
             const submitButton = addImageForm.querySelector('button[type="submit"]');
             submitButton.disabled = true;
-            submitButton.textContent = 'Adding...';
+            submitButton.textContent = 'Uploading...';
 
             try {
+                // Create a unique filename
+                const fileName = `${Date.now()}-${file.name}`;
+                const storageRef = ref(storage, `images/${fileName}`);
+                
+                // Upload file to Firebase Storage
+                await uploadBytes(storageRef, file);
+                
+                // Get the download URL
+                const downloadURL = await getDownloadURL(storageRef);
+                
+                // Add image info to Firestore
                 const collectionPath = `/artifacts/${appId}/public/data/images`;
                 const imagesCollection = collection(db, collectionPath);
                 await addDoc(imagesCollection, {
                     name: name,
-                    url: url,
+                    url: downloadURL,
                     votes: 0
                 });
 
-                imageNameInput.value = '';
-                imageUrlInput.value = '';
+                // Reset the form
+                addImageForm.reset();
 
             } catch (error) {
                 console.error("Error adding new image:", error);
