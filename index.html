@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Live Image Voting Dashboard</title>
+    <!-- Tailwind CSS for styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Custom Styles -->
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f0f2f5; /* A light grey background */
+        }
+        /* Custom class for subtle animations */
+        .transition-all {
+            transition: all 0.3s ease-in-out;
+        }
+        .card-hover-effect:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+        }
+    </style>
+</head>
+<body class="text-gray-800">
+
+    <div id="app-container" class="container mx-auto p-4 md:p-8 max-w-7xl">
+        <!-- Header Section -->
+        <header class="text-center mb-8 md:mb-12">
+            <h1 class="text-4xl md:text-5xl font-bold text-gray-900">Image Poll Live</h1>
+            <p class="text-lg text-gray-600 mt-2">Vote for your favorite landscape photo!</p>
+        </header>
+        
+        <!-- Add New Image Section -->
+        <section class="mb-8 md:mb-12 bg-white p-6 rounded-2xl shadow-lg">
+            <h2 class="text-2xl font-bold mb-4 text-gray-800">Add Your Own Image</h2>
+            <form id="add-image-form" class="grid grid-cols-1 md:grid-cols-5 gap-4 items-end">
+                <div class="md:col-span-2">
+                    <label for="image-name" class="block text-sm font-medium text-gray-700">Image Name</label>
+                    <input type="text" id="image-name" placeholder="e.g., Majestic Peak" required class="mt-1 block w-full px-3 py-2 bg-white border border-gray-300 rounded-md shadow-sm placeholder-gray-400 focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm">
+                </div>
+                <div class="md:col-span-2">
+                    <label for="image-url" class="block text-sm font-medium text-gray-700">Image URL (.png, .jpg)</label>
+                    <input type="url" id="image-url" placeholder="https://example.com/image.png" required class="mt-1 block w-full px-3 py-2 bg-white border border-gray-300 rounded-md shadow-sm placeholder-gray-400 focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm">
+                </div>
+                <div class="md:col-span-1">
+                     <button type="submit" class="w-full bg-green-600 text-white font-semibold py-2 px-4 rounded-lg hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 transition-colors disabled:opacity-50">
+                        Add Image
+                    </button>
+                </div>
+            </form>
+        </section>
+
+        <!-- Main Content Grid -->
+        <main class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+            
+            <!-- Image Gallery Section -->
+            <div id="gallery-container" class="lg:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-6">
+                <!-- Image cards will be dynamically inserted here -->
+                <div id="loader" class="col-span-full flex justify-center items-center h-96">
+                    <div class="animate-spin rounded-full h-16 w-16 border-t-4 border-b-4 border-indigo-600"></div>
+                </div>
+            </div>
+
+            <!-- Live Dashboard Section -->
+            <aside class="lg:col-span-1 bg-white p-6 rounded-2xl shadow-lg h-fit sticky top-8">
+                <h2 class="text-2xl font-bold mb-6 border-b pb-4 text-gray-800">Live Dashboard</h2>
+                <div id="dashboard-content" class="space-y-4">
+                    <!-- Dashboard items will be dynamically inserted here -->
+                </div>
+                 <div id="user-info" class="mt-6 pt-4 border-t border-gray-200 text-center">
+                    <p class="text-sm text-gray-500">Your User ID:</p>
+                    <p id="user-id-display" class="font-mono bg-gray-100 p-2 rounded-md text-xs break-all"></p>
+                </div>
+            </aside>
+        </main>
+
+    </div>
+    
+    <!-- Modal for displaying messages -->
+    <div id="message-modal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 transition-opacity duration-300">
+        <div class="bg-white rounded-lg shadow-xl p-6 w-11/12 max-w-sm text-center transform transition-transform duration-300 scale-95">
+            <p id="modal-message" class="text-lg"></p>
+            <button onclick="closeModal()" class="mt-4 bg-indigo-600 text-white px-4 py-2 rounded-md hover:bg-indigo-700 transition-colors">Close</button>
+        </div>
+    </div>
+
+
+    <!-- Firebase SDK -->
+    <script type="module">
+        // --- Firebase Imports ---
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getFirestore, collection, doc, updateDoc, increment, onSnapshot, getDocs, writeBatch, addDoc, deleteDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+
+        // --- Firebase Configuration ---
+        // These global variables are provided by the environment.
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-image-vote-app';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        let db, auth, userId;
+
+        // --- DOM Elements ---
+        const galleryContainer = document.getElementById('gallery-container');
+        const dashboardContent = document.getElementById('dashboard-content');
+        const loader = document.getElementById('loader');
+        const userIdDisplay = document.getElementById('user-id-display');
+        const modal = document.getElementById('message-modal');
+        const modalMessage = document.getElementById('modal-message');
+        const addImageForm = document.getElementById('add-image-form');
+        const imageNameInput = document.getElementById('image-name');
+        const imageUrlInput = document.getElementById('image-url');
+
+        // --- Initial Images Data ---
+        const initialImages = [
+            { id: 'img1', name: 'Misty Mountains', url: 'https://placehold.co/600x400/3498db/ffffff?text=Misty+Mountains', votes: 0 },
+            { id: 'img2', name: 'Golden Beach', url: 'https://placehold.co/600x400/f1c40f/ffffff?text=Golden+Beach', votes: 0 },
+            { id: 'img3', name: 'Forest Trail', url: 'https://placehold.co/600x400/2ecc71/ffffff?text=Forest+Trail', votes: 0 },
+            { id: 'img4', name: 'Winter Lake', url: 'https://placehold.co/600x400/9b59b6/ffffff?text=Winter+Lake', votes: 0 },
+            { id: 'img5', name: 'Desert Dunes', url: 'https://placehold.co/600x400/e67e22/ffffff?text=Desert+Dunes', votes: 0 },
+            { id: 'img6', name: 'Cityscape Sunset', url: 'https://placehold.co/600x400/e74c3c/ffffff?text=Cityscape+Sunset', votes: 0 }
+        ];
+
+        // --- App Initialization ---
+        async function initialize() {
+            try {
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+                
+                onAuthStateChanged(auth, async (user) => {
+                    if (user) {
+                        userId = user.uid;
+                        userIdDisplay.textContent = userId;
+                        await seedInitialData();
+                        setupRealtimeListener();
+                    }
+                });
+
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+
+            } catch (error) {
+                console.error("Firebase initialization error:", error);
+                displayMessage("Could not connect to the service. Please refresh the page.");
+            }
+        }
+        
+        // --- Data Seeding ---
+        // Function to add initial images if the collection is empty.
+        async function seedInitialData() {
+            const collectionPath = `/artifacts/${appId}/public/data/images`;
+            const imagesCollection = collection(db, collectionPath);
+            const snapshot = await getDocs(imagesCollection);
+            
+            if (snapshot.empty) {
+                console.log("No images found. Seeding initial data...");
+                const batch = writeBatch(db);
+                initialImages.forEach(image => {
+                    const docRef = doc(db, collectionPath, image.id);
+                    batch.set(docRef, { name: image.name, url: image.url, votes: image.votes });
+                });
+                await batch.commit();
+                console.log("Initial data seeded.");
+            }
+        }
+
+        // --- Real-time Listener ---
+        function setupRealtimeListener() {
+            const collectionPath = `/artifacts/${appId}/public/data/images`;
+            const imagesCollection = collection(db, collectionPath);
+            
+            onSnapshot(imagesCollection, (snapshot) => {
+                loader.style.display = 'none';
+                const images = [];
+                snapshot.forEach(doc => {
+                    images.push({ id: doc.id, ...doc.data() });
+                });
+
+                updateGallery(images);
+                updateDashboard(images);
+            }, (error) => {
+                console.error("Error fetching real-time data:", error);
+                displayMessage("Error fetching real-time data. The dashboard may not be live.");
+            });
+        }
+
+        // --- UI Update Functions ---
+        function updateGallery(images) {
+            galleryContainer.innerHTML = ''; // Clear existing gallery
+            images.forEach(image => {
+                const card = document.createElement('div');
+                card.className = 'bg-white rounded-2xl shadow-md overflow-hidden transition-all card-hover-effect flex flex-col';
+                card.innerHTML = `
+                    <img src="${image.url}" alt="${image.name}" class="w-full h-64 object-cover" onerror="this.onerror=null;this.src='https://placehold.co/600x400/cccccc/ffffff?text=Image+Error';">
+                    <div class="p-5 flex flex-col flex-grow">
+                        <h3 class="text-xl font-semibold text-gray-800 flex-grow">${image.name}</h3>
+                        <div class="mt-4 flex items-center space-x-2">
+                            <button data-id="${image.id}" class="vote-btn w-full bg-indigo-600 text-white font-semibold py-2 px-4 rounded-lg hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 transition-colors disabled:bg-gray-400">
+                                Vote
+                            </button>
+                            <button data-id="${image.id}" class="remove-btn p-2 bg-red-600 text-white rounded-lg hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500 transition-colors disabled:opacity-50">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+                                  <path fill-rule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm4 0a1 1 0 012 0v6a1 1 0 11-2 0V8z" clip-rule="evenodd" />
+                                </svg>
+                            </button>
+                        </div>
+                    </div>
+                `;
+                galleryContainer.appendChild(card);
+            });
+        }
+
+        function updateDashboard(images) {
+            // Sort images by votes in descending order
+            images.sort((a, b) => b.votes - a.votes);
+            const totalVotes = images.reduce((sum, img) => sum + img.votes, 0);
+
+            dashboardContent.innerHTML = ''; // Clear existing dashboard
+            images.forEach(image => {
+                const percentage = totalVotes > 0 ? ((image.votes / totalVotes) * 100).toFixed(1) : 0;
+                const item = document.createElement('div');
+                item.innerHTML = `
+                    <div class="flex justify-between items-center mb-1">
+                        <span class="font-medium text-gray-700">${image.name}</span>
+                        <span class="text-sm font-bold text-gray-600">${image.votes} Votes</span>
+                    </div>
+                    <div class="w-full bg-gray-200 rounded-full h-4">
+                        <div class="bg-gradient-to-r from-purple-500 to-indigo-600 h-4 rounded-full text-xs font-medium text-white text-center p-0.5 leading-none" style="width: ${percentage}%">
+                           ${percentage > 10 ? percentage + '%' : ''}
+                        </div>
+                    </div>
+                `;
+                dashboardContent.appendChild(item);
+            });
+        }
+        
+        // --- Event Handling ---
+        
+        // Handler for adding a new image
+        async function handleAddImage(e) {
+            e.preventDefault();
+            const name = imageNameInput.value.trim();
+            const url = imageUrlInput.value.trim();
+
+            if (!name || !url) {
+                displayMessage("Please provide both an image name and a valid URL.");
+                return;
+            }
+
+            try {
+                new URL(url);
+            } catch (_) {
+                displayMessage("Please enter a valid URL.");
+                return;
+            }
+
+            const submitButton = addImageForm.querySelector('button[type="submit"]');
+            submitButton.disabled = true;
+            submitButton.textContent = 'Adding...';
+
+            try {
+                const collectionPath = `/artifacts/${appId}/public/data/images`;
+                const imagesCollection = collection(db, collectionPath);
+                await addDoc(imagesCollection, {
+                    name: name,
+                    url: url,
+                    votes: 0
+                });
+
+                imageNameInput.value = '';
+                imageUrlInput.value = '';
+
+            } catch (error) {
+                console.error("Error adding new image:", error);
+                displayMessage("Could not add the image. Please try again.");
+            } finally {
+                submitButton.disabled = false;
+                submitButton.textContent = 'Add Image';
+            }
+        }
+        
+        // Handler for removing an image
+        async function handleRemoveImage(imageId, buttonElement) {
+            buttonElement.disabled = true;
+            try {
+                const docPath = `/artifacts/${appId}/public/data/images/${imageId}`;
+                const imageDocRef = doc(db, docPath);
+                await deleteDoc(imageDocRef);
+            } catch (error) {
+                console.error("Error removing image:", error);
+                displayMessage("Could not remove the image. Please try again.");
+                buttonElement.disabled = false;
+            }
+        }
+
+        // Attach event listener for form submission
+        addImageForm.addEventListener('submit', handleAddImage);
+        
+        // Event delegation for voting and removing images
+        galleryContainer.addEventListener('click', async (e) => {
+            const voteBtn = e.target.closest('.vote-btn');
+            const removeBtn = e.target.closest('.remove-btn');
+
+            if (voteBtn) {
+                const imageId = voteBtn.dataset.id;
+                if (!imageId) return;
+
+                voteBtn.disabled = true;
+                voteBtn.textContent = 'Voted!';
+
+                const docPath = `/artifacts/${appId}/public/data/images/${imageId}`;
+                const imageDocRef = doc(db, docPath);
+
+                try {
+                    await updateDoc(imageDocRef, {
+                        votes: increment(1)
+                    });
+                } catch (error) {
+                    console.error("Error updating vote:", error);
+                    displayMessage("Your vote could not be cast. Please try again.");
+                    voteBtn.disabled = false;
+                    voteBtn.textContent = 'Vote';
+                }
+            }
+
+            if (removeBtn) {
+                const imageId = removeBtn.dataset.id;
+                if (!imageId) return;
+                handleRemoveImage(imageId, removeBtn);
+            }
+        });
+        
+        // --- Modal Functions ---
+        function displayMessage(message) {
+            modalMessage.textContent = message;
+            modal.classList.remove('hidden');
+            modal.classList.add('opacity-100');
+            modal.querySelector('div').classList.add('scale-100');
+        }
+
+        window.closeModal = function() {
+            modal.classList.add('opacity-0');
+            modal.querySelector('div').classList.remove('scale-100');
+             setTimeout(() => {
+                modal.classList.add('hidden');
+                modal.classList.remove('opacity-0');
+             }, 300);
+        }
+
+        // --- Start the App ---
+        initialize();
+
+    </script>
+</body>
+</html>
+
